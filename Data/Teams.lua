@@ -67,7 +67,7 @@ local function SetLoadedTeam(team)
 end
 
 -- True when the journal's current loadout fits this team (any pet of the right family for random
--- slots, anything for leveling slots).
+-- slots, anything for leveling and empty slots: loading leaves those to whatever is there).
 local function LoadoutMatches(team)
     for slot = 1, NUM_SLOTS do
         local petID = C_PetJournal.GetPetLoadOutInfo(slot)
@@ -77,7 +77,7 @@ local function LoadoutMatches(team)
             if not petType or not Teams.MatchesRandomSlot(entry, petType) then
                 return false
             end
-        elseif not entry.leveling and petID ~= entry.petID then
+        elseif not entry.leveling and (entry.petID or entry.speciesID) and petID ~= entry.petID then
             return false
         end
     end
@@ -170,7 +170,7 @@ function Teams:Save(team, draft)
     team.targetNpcID = draft.targetNpcID
     team.targetName = draft.targetNpcID and draft.targetName or nil
     team.script = draft.script ~= "" and draft.script or nil
-    team.notes = draft.notes
+    team.notes = draft.notes and strtrim(draft.notes) ~= "" and draft.notes or nil
     if team == loadedTeam then
         SetLoadedTeam(team) -- keep the remembered name in sync after a rename
         -- Abilities edited in the team editor go into the journal too, so the loaded team doesn't
@@ -264,11 +264,13 @@ function Teams:Delete(team)
         SetLoadedTeam(nil)
     end
     tDeleteItem(ns.db.teams, team)
+    ns.TeamEditor:OnTeamDeleted(team)
 end
 
 function Teams:DeleteAll()
     SetLoadedTeam(nil)
     wipe(ns.db.teams)
+    ns.TeamEditor:OnTeamDeleted(nil)
 end
 
 function Teams:GetForTarget(npcID)
@@ -483,13 +485,20 @@ function Teams:Load(team)
         local entry = team.pets[slot]
         local petID, abilities = nil, {}
         if entry.random then
-            local pet = ns.Roster.PickRandomMaxLevel(ns.Roster:GetOwnedPets(), function(p)
+            -- A level 25 pet, else the best one there is (said in chat below).
+            local function Matches(p)
                 return Teams.MatchesRandomSlot(entry, p.petType)
-            end, exclude)
+            end
+            local pets = ns.Roster:GetOwnedPets()
+            local pet = ns.Roster.PickRandomMaxLevel(pets, Matches, exclude) or ns.Roster.PickBest(pets, Matches, exclude)
+            local family = entry.petType > 0 and ns.GetFamilyName(entry.petType) or L["battle"]
             if pet then
                 petID = pet.petID
+                if pet.level < 25 then
+                    ns:Print(format(L["Slot %d of \"%s\": no level 25 %s pet, using %s (level %d)."],
+                        slot, team.name, family, pet.name, pet.level))
+                end
             else
-                local family = entry.petType > 0 and ns.GetFamilyName(entry.petType) or L["battle"]
                 ns:Print(format(L["Slot %d of \"%s\": you have no %s pet."], slot, team.name, family))
             end
         elseif entry.leveling then
@@ -504,8 +513,10 @@ function Teams:Load(team)
             end
         elseif entry.petID and C_PetJournal.GetPetInfoByPetID(entry.petID) then
             petID = entry.petID
-            for index = 1, 3 do
-                abilities[index] = entry.abilities[index]
+            if entry.abilities then
+                for index = 1, 3 do
+                    abilities[index] = entry.abilities[index]
+                end
             end
         elseif entry.petID or entry.speciesID then
             local _, name = Teams.GetSlotDisplay(entry)
@@ -607,8 +618,19 @@ function Teams:DeleteAllGroups(deleteTeams)
     end
 end
 
+-- Groups opened by targeting one of their teams, for this session only: [groupID or false] = true.
+-- The saved state is kept; clicking the header (SetCollapsed) ends the override.
+local openedForTarget = {}
+
+function Teams:OpenForTarget(groupID)
+    openedForTarget[groupID or false] = true
+end
+
 -- Collapse state; a nil groupID means the "Ungrouped" group.
 function Teams:IsCollapsed(groupID)
+    if openedForTarget[groupID or false] then
+        return false
+    end
     local group = groupID and self:GetGroup(groupID)
     if group then
         return group.collapsed
@@ -620,12 +642,12 @@ end
 function Teams:IsAnyCollapsed()
     local groupExists = {}
     for _, group in ipairs(ns.db.groups) do
-        if group.collapsed then
+        if self:IsCollapsed(group.id) then
             return true
         end
         groupExists[group.id] = true
     end
-    if ns.db.ungroupedCollapsed then
+    if self:IsCollapsed(nil) then
         for _, team in ipairs(self:GetAll()) do
             if not groupExists[team.groupID] then
                 return true
@@ -636,6 +658,7 @@ function Teams:IsAnyCollapsed()
 end
 
 function Teams:SetAllCollapsed(collapsed)
+    wipe(openedForTarget)
     for _, group in ipairs(ns.db.groups) do
         group.collapsed = collapsed
     end
@@ -643,6 +666,7 @@ function Teams:SetAllCollapsed(collapsed)
 end
 
 function Teams:SetCollapsed(groupID, collapsed)
+    openedForTarget[groupID or false] = nil
     local group = groupID and self:GetGroup(groupID)
     if group then
         group.collapsed = collapsed

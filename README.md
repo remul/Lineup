@@ -40,6 +40,8 @@ Lineup's settings are in Blizzard's Options, on the AddOns tab.
 
 ## Good to know
 
+- With Rematch installed too, loading a Lineup team unloads Rematch's current team and clears its
+  leveling and random slots. Otherwise Rematch would swap pets in the Lineup team after battles.
 - Coming from a version before 1.9.0? Teams from older versions don't carry over. Export them with
   your old version first.
 

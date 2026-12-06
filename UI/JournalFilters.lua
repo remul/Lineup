@@ -73,29 +73,22 @@ local function CountMatches(filter, count)
 end
 
 -- [speciesID] = number of pets you have, and of them at level 25, from every pet you own (the
--- journal's list only has the ones its filters show). Kept until pets change.
-local ownedCopies, ownedMaxed
+-- journal's list only has the ones its filters show). Counted from the Roster's list, so they're
+-- recounted whenever the Roster re-reads your pets.
+local ownedCopies, ownedMaxed, countedPets
 
 local function CountOwnedSpecies()
-    if not ownedCopies then
-        ownedCopies, ownedMaxed = {}, {}
-        for _, petID in ipairs(C_PetJournal.GetOwnedPetIDs()) do
-            local speciesID, _, level = C_PetJournal.GetPetInfoByPetID(petID)
-            if speciesID then
-                ownedCopies[speciesID] = (ownedCopies[speciesID] or 0) + 1
-                if level == MAX_LEVEL then
-                    ownedMaxed[speciesID] = (ownedMaxed[speciesID] or 0) + 1
-                end
+    local pets = ns.Roster:GetOwnedPets()
+    if pets ~= countedPets then
+        countedPets, ownedCopies, ownedMaxed = pets, {}, {}
+        for _, pet in ipairs(pets) do
+            ownedCopies[pet.speciesID] = (ownedCopies[pet.speciesID] or 0) + 1
+            if pet.level == MAX_LEVEL then
+                ownedMaxed[pet.speciesID] = (ownedMaxed[pet.speciesID] or 0) + 1
             end
         end
     end
     return ownedCopies, ownedMaxed
-end
-
-for _, event in ipairs({ "NEW_PET_ADDED", "PET_JOURNAL_PET_DELETED", "PET_BATTLE_LEVEL_CHANGED", "PET_BATTLE_CLOSE" }) do
-    ns:RegisterEvent(event, function()
-        ownedCopies, ownedMaxed = nil, nil
-    end)
 end
 
 local function IsHidden(petID, speciesID)

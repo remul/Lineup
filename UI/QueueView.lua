@@ -128,8 +128,8 @@ end
 -- Settings at the top of the tab, sunk in like the Teams tab's sections: the sort order on the
 -- left (one radio button per order), which pets are included on the right.
 local SETTING_ROW_HEIGHT = 18
-local Settings = {}
-Settings.HEIGHT = 16 + #ns.LevelingQueue.SORTS * SETTING_ROW_HEIGHT
+local QueueSettings = {}
+QueueSettings.HEIGHT = 16 + #ns.LevelingQueue.SORTS * SETTING_ROW_HEIGHT
 -- [key] = radio button / checkbox, updated in QueueView:Refresh.
 local sortRadios, optionChecks = {}, {}
 
@@ -157,7 +157,7 @@ local function CreateRadio(parent, label)
     return radio
 end
 
-function Settings:Create(parent)
+function QueueSettings:Create(parent)
     local frame = CreateFrame("Frame", nil, parent)
     frame:SetHeight(self.HEIGHT)
 
@@ -213,7 +213,7 @@ function QueueView:Create(parent)
     view:SetAllPoints()
     view:Hide()
 
-    local settingsInset = ns.TeamsPanel.CreateSectionInset(view, Settings)
+    local settingsInset = ns.TeamsPanel.CreateSectionInset(view, QueueSettings)
 
     local inset = CreateFrame("Frame", nil, view, "InsetFrameTemplate")
     inset:SetPoint("TOPLEFT", settingsInset, "BOTTOMLEFT", 0, -ns.TeamsPanel.INSET_GAP)

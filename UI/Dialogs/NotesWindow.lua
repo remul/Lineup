@@ -11,7 +11,7 @@ local WINDOW_WIDTH = 340 + EXTRA_LEFT
 local WINDOW_HEIGHT = 380
 local TEXT_PADDING = 8
 
-local window, scrollFrame, content, notesText
+local window, scrollFrame, content, notesText, shownTeam
 
 local function CreateWindow()
     window = ns.Dialogs.CreateWindow("LineupPetBattlesNotesWindow", WINDOW_WIDTH, WINDOW_HEIGHT, true)
@@ -42,6 +42,7 @@ function NotesWindow:Open(team)
         CreateWindow()
     end
 
+    shownTeam = team
     window:SetTitle(team.name)
     notesText:SetText(team.notes or "")
     -- Size the scroll child to the text so the scroll bar covers all of it.
@@ -50,6 +51,20 @@ function NotesWindow:Open(team)
     window:Show()
     window:Raise()
     scrollFrame:SetVerticalScroll(0)
+end
+
+-- Shows a team's edited notes and name if its window is open (closes it when the notes are gone).
+function NotesWindow:Update(team)
+    if not (window and window:IsShown() and shownTeam == team) then
+        return
+    end
+    if self.HasContent(team) then
+        local scroll = scrollFrame:GetVerticalScroll()
+        self:Open(team)
+        scrollFrame:SetVerticalScroll(math.min(scroll, scrollFrame:GetVerticalScrollRange()))
+    else
+        window:Hide()
+    end
 end
 
 -- True if the team has notes to show.

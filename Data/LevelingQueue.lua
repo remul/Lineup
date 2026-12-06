@@ -294,7 +294,7 @@ end
 function LevelingQueue:GetSubstitute(exclude, preferences)
     self:Get()
     return ns.Roster.PickRandomMaxLevel(owned, function(pet)
-        return pet.level >= 25 and LevelingQueue.MatchesPreferences(pet, preferences, true)
+        return LevelingQueue.MatchesPreferences(pet, preferences, true)
     end, exclude or {})
 end
 

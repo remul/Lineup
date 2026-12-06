@@ -1,5 +1,30 @@
 # Changelog
 
+## 1.11.0
+
+- **Notes in the team editor**: write and edit a team's notes, not only import them. Long notes
+  are cut short in the team's tooltip; Pop Out Notes shows them all.
+- **Target name**: the team editor has a box for the target's name. Typing an NPC ID fills it in
+  when the game has seen that NPC, or type the name yourself.
+- **Unsaved changes**: closing the team editor with changes you haven't saved asks first. Enter in
+  the name box saves.
+- **List a target's teams in chat**: a new option (Teams), on by default, to turn off the "Teams
+  for ..." message when you target a tamer.
+- The pet picker's "Empty" button is now **Any Pet**: loading the team keeps whatever pet is in
+  that slot.
+- "Replace same names" in Import is now off by default.
+- A random level 25 slot with no level 25 pet to pick says in chat which lower-level pet it used.
+- Breeds are up to date with patch 12.1.7, including its new pets.
+- Fixed: a team with an empty (Any Pet) slot always showed as changed, and its Pet Battle Scripts
+  script didn't run.
+- Fixed: editing a team or group with a name longer than 40 letters cut the name short.
+- Fixed: the Duplicates and Level 25 copies filters could show old counts.
+- Fixed: targeting a tamer opened its teams' group for good; now only until you reload.
+- Fixed: saving a team that was deleted while its editor was open.
+- Italian: the AddOns list category now reads "Scontri tra mascotte".
+- Faster: the team list redraws only the rows on screen when nothing was added or removed, the
+  search waits for a pause in typing, and the icon picker's first search no longer stalls the game.
+
 ## 1.10.7
 
 - Updated for patch 12.1.7.

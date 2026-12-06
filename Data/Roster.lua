@@ -140,7 +140,7 @@ function Roster:GetAllSpecies()
     return species
 end
 
--- Random battle-ready level 25 pet matching the predicate (or the best one if none is level 25).
+-- Random battle-ready level 25 pet matching the predicate, or nil if none is level 25.
 function Roster.PickRandomMaxLevel(pets, predicate, exclude)
     local candidates = {}
     for _, pet in ipairs(pets) do
@@ -151,7 +151,6 @@ function Roster.PickRandomMaxLevel(pets, predicate, exclude)
     if #candidates > 0 then
         return candidates[math.random(#candidates)]
     end
-    return Roster.PickBest(pets, predicate, exclude)
 end
 
 -- Best battle-ready pet matching the predicate: highest level, then quality. Skips petIDs in exclude.

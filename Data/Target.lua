@@ -18,6 +18,15 @@ function Target.GetNpc(unit)
     return tonumber(npcID), UnitName(unit)
 end
 
+-- The NPC's name if the game has seen it this session (read from its tooltip), or nil.
+function Target.LookUpName(npcID)
+    local data = C_TooltipInfo.GetHyperlink(format("unit:Creature-0-0-0-0-%d-0000000000", npcID))
+    local name = data and data.lines and data.lines[1] and data.lines[1].leftText
+    if type(name) == "string" and canaccessvalue(name) and name ~= "" then
+        return name
+    end
+end
+
 -- True if Rematch is set to replace the Pet Journal: then it hides Blizzard's journal (and Lineup,
 -- which is part of it), so Lineup stays quiet.
 local function IsRematchInJournal()
@@ -41,10 +50,10 @@ function ns:PLAYER_TARGET_CHANGED()
         local names = {}
         for i, team in ipairs(teams) do
             names[i] = team.name
-            ns.Teams:SetCollapsed(team.groupID, false)
+            ns.Teams:OpenForTarget(team.groupID)
         end
         if not IsRematchInJournal() then
-            if not Target.AutoLoad(teams, name) and not C_PetBattles.IsInBattle() then
+            if not Target.AutoLoad(teams, name) and ns.db.announceTargetTeams and not C_PetBattles.IsInBattle() then
                 ns:Print(format(L["Teams for %s: %s"], name or L["this target"], table.concat(names, ", ")))
             end
         end

@@ -58,6 +58,11 @@ local TAB_LABELS = { "Teams", "Leveling Queue", "Statistics", "Settings" }
 local panel, teamsView, queueView, statisticsView, aboutView, scrollBox, countText, emptyText, searchBox, expandAllButton
 local currentTab = TAB_TEAMS
 local refreshPending = false
+-- Typing in the search box redraws once it pauses this long (seconds), not on every key.
+local SEARCH_DELAY = 0.15
+local searchTimer
+-- The list elements on screen (see BuildElements), to tell whether a redraw changes the list.
+local shownElements
 
 -- An inset across the window's width, below anchor (or at the top), holding the section created
 -- by module (e.g. TargetSection: module.HEIGHT and module:Create(parent)) with padding around it.
@@ -152,6 +157,31 @@ local function UpdateGearButton(button, hovered)
 end
 
 -- "vs. Zunta", or "vs. NPC 66126" without a name; nil without a target.
+-- Long notes (Xu-Fu's can run to pages) are cut short in the team's tooltip; Pop Out Notes has all.
+local MAX_TOOLTIP_NOTES_LINES = 8
+local MAX_TOOLTIP_NOTES_BYTES = 500
+
+-- The notes' start for the tooltip, and whether anything was left out.
+local function ShortenNotes(notes)
+    local lines = {}
+    for line in (notes .. "\n"):gmatch("(.-)\n") do
+        if #lines == MAX_TOOLTIP_NOTES_LINES then
+            return table.concat(lines, "\n"), true
+        end
+        lines[#lines + 1] = line
+    end
+    local text = table.concat(lines, "\n")
+    if #text <= MAX_TOOLTIP_NOTES_BYTES then
+        return text, false
+    end
+    -- Not in the middle of a multi-byte (UTF-8) character.
+    local cut = MAX_TOOLTIP_NOTES_BYTES
+    while cut > 0 and text:byte(cut + 1) >= 0x80 and text:byte(cut + 1) < 0xC0 do
+        cut = cut - 1
+    end
+    return text:sub(1, cut), true
+end
+
 local function DescribeTarget(team)
     if team.targetNpcID then
         return L["vs. "] .. (team.targetName or (L["NPC "] .. team.targetNpcID))
@@ -505,7 +535,7 @@ function TeamRowMixin:OnEnter()
             end
             GameTooltip:AddDoubleLine(name, details, 1, 1, 1, 0.7, 0.7, 0.7)
         else
-            GameTooltip:AddLine(L["Empty slot"], 0.5, 0.5, 0.5)
+            GameTooltip:AddLine(L["Any pet"], 0.5, 0.5, 0.5)
         end
     end
     if team.script then
@@ -514,8 +544,12 @@ function TeamRowMixin:OnEnter()
         ns.Script.AddCheckToTooltip(GameTooltip, ns.Script.Check(team.script, team.pets))
     end
     if team.notes then
+        local notes, shortened = ShortenNotes(team.notes)
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine(team.notes, 0.8, 0.8, 0.8, true)
+        GameTooltip:AddLine(shortened and notes .. "…" or notes, 0.8, 0.8, 0.8, true)
+        if shortened then
+            GameTooltip:AddLine(L["More in Pop Out Notes."], ns.MUTED_COLOR:GetRGB())
+        end
     end
     GameTooltip:AddLine(" ")
     GameTooltip:AddLine(L["Click to load. Right-click for options."], 0, 1, 0)
@@ -564,20 +598,31 @@ ns:RegisterEvent("PET_JOURNAL_LIST_UPDATE", function()
     wipe(searchTexts)
 end)
 
-local function GetSearchText(team)
-    local parts = { team.name, team.targetName or "" }
-    local signature = { team.name, team.targetName or "" }
+-- The pet a slot is searched by (nil for random, leveling and empty slots).
+local function GetSlotKey(team, slot)
+    local entry = team.pets[slot]
+    return entry and (entry.petID or entry.speciesID)
+end
+
+-- True if the cached text was made from the team as it is now.
+local function IsCurrent(cached, team)
+    if cached.name ~= team.name or cached.targetName ~= team.targetName then
+        return false
+    end
     for slot = 1, 3 do
-        local entry = team.pets[slot]
-        if entry then
-            signature[#signature + 1] = tostring(entry.petID or entry.speciesID or "")
+        if cached[slot] ~= GetSlotKey(team, slot) then
+            return false
         end
     end
-    signature = table.concat(signature, "\n")
+    return true
+end
+
+local function GetSearchText(team)
     local cached = searchTexts[team]
-    if cached and cached.signature == signature then
+    if cached and IsCurrent(cached, team) then
         return cached.text
     end
+    local parts = { team.name, team.targetName or "" }
     for slot = 1, 3 do
         local entry = team.pets[slot]
         if entry and entry.speciesID then
@@ -589,7 +634,8 @@ local function GetSearchText(team)
         end
     end
     local text = table.concat(parts, "\n"):lower()
-    searchTexts[team] = { signature = signature, text = text }
+    searchTexts[team] = { name = team.name, targetName = team.targetName, text = text,
+                          GetSlotKey(team, 1), GetSlotKey(team, 2), GetSlotKey(team, 3) }
     return text
 end
 
@@ -675,6 +721,27 @@ local function BuildElements(query)
     return elements, numShown
 end
 
+-- True if two element lists (see BuildElements) hold the same rows with the same fields.
+local function SameElements(a, b)
+    if not a or #a ~= #b then
+        return false
+    end
+    for index, element in ipairs(a) do
+        local other = b[index]
+        for key, value in pairs(element) do
+            if other[key] ~= value then
+                return false
+            end
+        end
+        for key in pairs(other) do
+            if element[key] == nil then
+                return false
+            end
+        end
+    end
+    return true
+end
+
 -- Shows the state like the group headers: right while any group is collapsed, down when all are
 -- open. A click toggles (the tooltip says which way); hidden without any header (no groups or teams).
 local function UpdateExpandAllButton()
@@ -756,8 +823,19 @@ function TeamsPanel:Setup()
     searchBox:SetHeight(22)
     searchBox:SetAutoFocus(false)
     searchBox.Instructions:SetText(L["Search teams, groups and pets"])
-    searchBox:HookScript("OnTextChanged", function()
-        TeamsPanel:RefreshNow()
+    searchBox:HookScript("OnTextChanged", function(_, userInput)
+        if searchTimer then
+            searchTimer:Cancel()
+            searchTimer = nil
+        end
+        if userInput then
+            searchTimer = C_Timer.NewTimer(SEARCH_DELAY, function()
+                searchTimer = nil
+                TeamsPanel:RefreshNow()
+            end)
+        else
+            TeamsPanel:Refresh() -- cleared, or set by ShowTeam (which redraws right away)
+        end
     end)
 
     local inset = CreateFrame("Frame", nil, teamsView, "InsetFrameTemplate")
@@ -981,7 +1059,18 @@ function TeamsPanel:RefreshNow()
     local query = strtrim(searchBox:GetText()):lower()
     query = query ~= "" and query or nil
     local elements, numShown = BuildElements(query)
-    scrollBox:SetDataProvider(CreateDataProvider(elements), ScrollBoxConstants.RetainScrollPosition)
+    -- Most redraws (pets, target, loadout) keep the same rows: then only the rows on screen are
+    -- set up again, instead of replacing the whole list.
+    if SameElements(shownElements, elements) then
+        scrollBox:ForEachFrame(function(frame)
+            if frame.Init then
+                frame:Init(frame:GetElementData())
+            end
+        end)
+    else
+        shownElements = elements
+        scrollBox:SetDataProvider(CreateDataProvider(elements), ScrollBoxConstants.RetainScrollPosition)
+    end
 
     if query and #elements == 0 then
         emptyText:SetText(format(L["Nothing matches \"%s\"."], strtrim(searchBox:GetText())))

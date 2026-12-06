@@ -2,24 +2,27 @@ local _, ns = ...
 local L = ns.L
 local Teams = ns.Teams
 
--- Window for creating and editing a team: name, group, target NPC, pets and script.
+-- Window for creating and editing a team: name, group, target NPC, pets, script and notes.
 local TeamEditor = {}
 ns.TeamEditor = TeamEditor
 
 local EXTRA_LEFT = ns.Dialogs.LEFT_BORDER_EXTRA
 local EDITOR_WIDTH = 420 + EXTRA_LEFT
-local EDITOR_HEIGHT = 560
+local EDITOR_HEIGHT = 650
 local LABEL_WIDTH = 70
 -- Window edge to the labels on the left.
 local CONTENT_LEFT = 16 + EXTRA_LEFT
 local PET_ICON_SIZE = 32
 local PET_ICON_SPACING = 14
 
-local editor, nameBox, groupDropdown, npcIDBox, targetNameText, petIcons, scriptBox, scriptStatus, saveButton, deleteButton
+local editor, nameBox, groupDropdown, npcIDBox, targetNameBox, petIcons, scriptBox, scriptStatus, notesBox, saveButton, deleteButton
 -- Show a message below the name and target boxes (see Dialogs.CreateInputError).
 local ShowNameError, ShowTargetError
 local fixAbilitiesButton
 local editingTeam, draft, scriptCheck
+-- The draft as opened, to tell whether closing loses changes (nil once saved or discarded). An
+-- imported team isn't saved yet at all, so closing its editor always asks.
+local original, isImport
 
 local function CreateLabel(text, anchor, offsetY)
     local label = editor:CreateFontString(nil, "OVERLAY", "GameFontNormal")
@@ -30,14 +33,24 @@ local function CreateLabel(text, anchor, offsetY)
     return label
 end
 
+-- The name box only takes a name once there's an NPC ID; until then it says "No target".
 local function UpdateTarget()
-    if draft.targetNpcID then
-        targetNameText:SetText(draft.targetName or L["Unknown name"])
-        targetNameText:SetTextColor(HIGHLIGHT_FONT_COLOR:GetRGB())
-    else
-        targetNameText:SetText(L["No target"])
-        targetNameText:SetTextColor(ns.MUTED_COLOR:GetRGB())
+    local hasTarget = draft.targetNpcID ~= nil
+    targetNameBox:SetEnabled(hasTarget)
+    targetNameBox:SetText(draft.targetName or "")
+    targetNameBox.Placeholder:SetShown(draft.targetName == nil)
+    targetNameBox.Placeholder:SetText(hasTarget and L["Name (optional)"] or L["No target"])
+end
+
+local function IsDirty()
+    if not original then
+        return false
     end
+    return isImport or strtrim(nameBox:GetText()) ~= original.name or not tCompare(draft, original, 5)
+end
+
+local function DiscardPrompt()
+    return format(L["Discard your changes to \"%s\"?"], original.name)
 end
 
 -- Shown before the script status: a check mark, a warning sign or a red cross.
@@ -218,16 +231,17 @@ local function Save()
         return
     end
     draft.name = name
-    Teams:Save(editingTeam, draft)
+    local team = Teams:Save(editingTeam, draft)
+    original = nil
     editor:Hide()
+    ns.NotesWindow:Update(team)
     ns.TeamsPanel:Refresh()
 end
 
 local function Delete()
     local team = editingTeam
     ns.Dialogs.Confirm(format(L["Delete team \"%s\"?"], team.name), function()
-        Teams:Delete(team)
-        editor:Hide()
+        Teams:Delete(team) -- closes the editor (see OnTeamDeleted)
         ns.TeamsPanel:Refresh()
     end)
 end
@@ -243,8 +257,7 @@ local function CreateEditor()
     nameBox:SetPoint("RIGHT", -20, 0)
     nameBox:SetHeight(24)
     nameBox:SetAutoFocus(false)
-    nameBox:SetMaxLetters(40)
-    nameBox:SetScript("OnEnterPressed", EditBox_ClearFocus)
+    nameBox:SetScript("OnEnterPressed", Save)
     ShowNameError = ns.Dialogs.CreateInputError(nameBox)
 
     -- Group
@@ -271,7 +284,7 @@ local function CreateEditor()
     npcIDBox:SetScript("OnTextChanged", function(box, userInput)
         if userInput then
             draft.targetNpcID = tonumber(box:GetText())
-            draft.targetName = nil
+            draft.targetName = draft.targetNpcID and ns.Target.LookUpName(draft.targetNpcID)
             UpdateTarget()
         end
     end)
@@ -295,11 +308,24 @@ local function CreateEditor()
         UpdateTarget()
     end)
 
-    targetNameText = editor:CreateFontString(nil, "OVERLAY", "GameFontHighlight")
-    targetNameText:SetPoint("LEFT", npcIDBox, "RIGHT", 10, 0)
-    targetNameText:SetPoint("RIGHT", useTargetButton, "LEFT", -6, 0)
-    targetNameText:SetJustifyH("LEFT")
-    targetNameText:SetWordWrap(false)
+    -- The target's name: filled in by "Use Target" or from the NPC ID when the game knows it, and
+    -- can be typed for an NPC it doesn't.
+    targetNameBox = CreateFrame("EditBox", nil, editor, "InputBoxTemplate")
+    targetNameBox:SetPoint("LEFT", npcIDBox, "RIGHT", 12, 0)
+    targetNameBox:SetPoint("RIGHT", useTargetButton, "LEFT", -8, 0)
+    targetNameBox:SetHeight(24)
+    targetNameBox:SetAutoFocus(false)
+    targetNameBox:SetScript("OnEnterPressed", Save)
+    targetNameBox.Placeholder = targetNameBox:CreateFontString(nil, "OVERLAY", "GameFontDisable")
+    targetNameBox.Placeholder:SetPoint("LEFT", 0, 0)
+    targetNameBox.Placeholder:SetTextColor(ns.MUTED_COLOR:GetRGB())
+    targetNameBox:HookScript("OnTextChanged", function(box, userInput)
+        box.Placeholder:SetShown(box:GetText() == "")
+        if userInput then
+            local name = strtrim(box:GetText())
+            draft.targetName = name ~= "" and name or nil
+        end
+    end)
 
     -- Pets
     CreateLabel(L["Pets"], editor, -156)
@@ -332,7 +358,7 @@ local function CreateEditor()
                 end
                 AddAbilitiesToTooltip(entry)
             else
-                GameTooltip:SetText(L["Empty slot"], GRAY_FONT_COLOR:GetRGB())
+                GameTooltip:SetText(L["Any pet"], GRAY_FONT_COLOR:GetRGB())
             end
             GameTooltip:AddLine(" ")
             GameTooltip:AddLine(hint, 0, 1, 0)
@@ -401,7 +427,8 @@ local function CreateEditor()
 
     local scriptInset = CreateFrame("Frame", nil, editor, "InsetFrameTemplate")
     scriptInset:SetPoint("TOPLEFT", 14 + EXTRA_LEFT, -216)
-    scriptInset:SetPoint("BOTTOMRIGHT", -14, 56)
+    scriptInset:SetPoint("RIGHT", -14, 0)
+    scriptInset:SetHeight(170)
 
     scriptBox = ns.Dialogs.CreateMultiLineEditBox(scriptInset, EDITOR_WIDTH - 80, function(box, userInput)
         if userInput then
@@ -453,6 +480,42 @@ local function CreateEditor()
     end)
     scriptStatusHover:SetScript("OnLeave", GameTooltip_Hide)
 
+    -- Notes
+    local notesLabel = CreateLabel(L["Notes"], editor, -420)
+    local notesHint = editor:CreateFontString(nil, "OVERLAY", "GameFontDisableSmall")
+    notesHint:SetPoint("LEFT", notesLabel, "RIGHT", 0, 0)
+    notesHint:SetTextColor(ns.MUTED_COLOR:GetRGB())
+    notesHint:SetText(L["Shown in the team's tooltip and in Pop Out Notes"])
+
+    local notesInset = CreateFrame("Frame", nil, editor, "InsetFrameTemplate")
+    notesInset:SetPoint("TOPLEFT", 14 + EXTRA_LEFT, -438)
+    notesInset:SetPoint("BOTTOMRIGHT", -14, 56)
+
+    notesBox = ns.Dialogs.CreateMultiLineEditBox(notesInset, EDITOR_WIDTH - 80, function(box, userInput)
+        if userInput then
+            local notes = box:GetText()
+            draft.notes = notes ~= "" and notes or nil
+        end
+    end)
+
+    -- Closing with unsaved changes (Escape, Cancel or the close button) asks first; No opens the
+    -- editor again as it was.
+    editor:HookScript("OnHide", function()
+        if editor:IsShown() then
+            return -- only a parent was hidden (e.g. the whole UI)
+        end
+        if not IsDirty() then
+            original = nil
+            return
+        end
+        ns.Dialogs.Ask(DiscardPrompt(), function()
+            original = nil
+        end, function()
+            editor:Show()
+            editor:Raise()
+        end)
+    end)
+
     -- Buttons
     saveButton = CreateFrame("Button", nil, editor, "UIPanelButtonTemplate")
     saveButton:SetPoint("BOTTOMRIGHT", -8, 6)
@@ -475,11 +538,28 @@ local function CreateEditor()
     deleteButton:SetScript("OnClick", Delete)
 end
 
+-- Closes the editor when the team it edits was deleted (team nil: all teams were), so Save can't
+-- write into a team that's no longer in the list. A new team's editor stays open.
+function TeamEditor:OnTeamDeleted(team)
+    if editor and editor:IsShown() and editingTeam and (team == nil or team == editingTeam) then
+        original = nil
+        editor:Hide()
+    end
+end
+
 -- Opens the editor for a team, or for a new team when team is nil. A new team starts from the
 -- current loadout, or from initialDraft when given (used by imports).
 function TeamEditor:Open(team, initialDraft)
     if not editor then
         CreateEditor()
+    end
+    -- Opening another team over unsaved changes asks first.
+    if editor:IsShown() and IsDirty() then
+        ns.Dialogs.Ask(DiscardPrompt(), function()
+            original = nil
+            self:Open(team, initialDraft)
+        end, nop)
+        return
     end
 
     editingTeam = team
@@ -492,10 +572,12 @@ function TeamEditor:Open(team, initialDraft)
     ShowTargetError(nil)
     npcIDBox:SetText(draft.targetNpcID and tostring(draft.targetNpcID) or "")
     scriptBox:SetText(draft.script)
+    notesBox:SetText(draft.notes or "")
     deleteButton:SetShown(team ~= nil)
     groupDropdown:GenerateMenu()
     UpdateTarget()
     UpdatePets()
+    original, isImport = CopyTable(draft), initialDraft ~= nil
 
     ns.Dialogs.PlaceWindow(editor)
     editor:Show()

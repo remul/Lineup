@@ -20,6 +20,29 @@ function Dialogs.Confirm(prompt, onAccept)
     StaticPopup_Show("LINEUP_PETBATTLES_CONFIRM", prompt, nil, { onAccept = onAccept })
 end
 
+-- Yes / No, where No also covers closing the question any other way (e.g. Escape).
+StaticPopupDialogs.LINEUP_PETBATTLES_ASK = {
+    text = "%s",
+    button1 = YES,
+    button2 = NO,
+    OnAccept = function(_, data)
+        data.accepted = true
+        data.onYes()
+    end,
+    OnHide = function(_, data)
+        if not data.accepted then
+            data.onNo()
+        end
+    end,
+    timeout = 0,
+    whileDead = true,
+    hideOnEscape = true,
+}
+
+function Dialogs.Ask(prompt, onYes, onNo)
+    StaticPopup_Show("LINEUP_PETBATTLES_ASK", prompt, nil, { onYes = onYes, onNo = onNo })
+end
+
 -- Two choices and Cancel, e.g. Replace / Keep Both. The button texts are set on each show.
 StaticPopupDialogs.LINEUP_PETBATTLES_CHOOSE = {
     text = "%s",

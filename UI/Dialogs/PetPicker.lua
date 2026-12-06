@@ -356,7 +356,7 @@ local function CreatePicker(parent)
             end
         end)
     end)
-    CreateOptionButton(L["Empty"], L["No pet in this slot."], function()
+    CreateOptionButton(L["Any Pet"], L["Loading the team keeps whatever pet is in this slot."], function()
         Choose({})
     end)
     local buttonWidth = (PICKER_WIDTH - EXTRA_LEFT - 2 * 8 - 2 * 4) / 3

@@ -10,11 +10,18 @@ ns.IconPicker = IconPicker
 
 local STRIDE = 8
 local ICON_SPACING = 4
-local MAX_SPECIES_ID = 6000
-local MAX_ABILITY_ID = 4000
+-- The search list is built a few lookups per frame, so the first search doesn't stall the game.
+local LOOKUPS_PER_FRAME = 250
+-- Ability IDs have gaps; the list ends after this many IDs in a row without an ability.
+local ABILITY_ID_GAP = 500
 
--- Elements are { icon = fileID or path, label = "Pet: ..." (optional) }.
-local allIcons, namedIcons
+-- Elements are { icon = fileID or path, label = "Pet: ..." (optional) }. allIcons (every macro and
+-- item icon, over 20,000) is built when the picker is shown and let go by Release().
+local allIcons
+-- namedIcons is complete once namedIconsDone is true; pickers that searched before then are
+-- refreshed when it is.
+local namedIcons, namedIconsDone
+local waitingPickers = {}
 
 local function GetFamilyIcons()
     local result = {}
@@ -81,30 +88,62 @@ local function GetAllIcons()
     return allIcons
 end
 
--- Built on the first search: every pet species and pet ability with its icon.
-local function GetNamedIcons()
-    if namedIcons then
-        return namedIcons
-    end
-    -- Only cache the list once it's complete.
-    local list = GetFamilyIcons()
+-- Started by the first search: pet families, expansions, every pet species in the journal and
+-- every pet ability with its icon. Species and abilities are added over the next frames.
+local function BuildNamedIcons()
+    namedIcons = GetFamilyIcons()
     for _, entry in ipairs(GetExpansionIcons()) do
-        list[#list + 1] = entry
+        namedIcons[#namedIcons + 1] = entry
     end
-    for speciesID = 1, MAX_SPECIES_ID do
-        local name, icon = ns.GetSpeciesInfo(speciesID)
-        if name and icon then
-            list[#list + 1] = { icon = icon, label = L["Pet: "] .. name, search = name:lower() }
+    local speciesIDs = GetKeysArray(ns.Roster:GetAllSpecies())
+    table.sort(speciesIDs)
+    local speciesIndex, abilityID, missing = 1, 0, 0
+
+    local function Step()
+        local lookups = 0
+        while lookups < LOOKUPS_PER_FRAME and speciesIndex <= #speciesIDs do
+            local name, icon = ns.GetSpeciesInfo(speciesIDs[speciesIndex])
+            if name and icon then
+                namedIcons[#namedIcons + 1] = { icon = icon, label = L["Pet: "] .. name, search = name:lower() }
+            end
+            speciesIndex = speciesIndex + 1
+            lookups = lookups + 1
         end
-    end
-    for abilityID = 1, MAX_ABILITY_ID do
-        local name, icon = C_PetJournal.GetPetAbilityInfo(abilityID)
-        if type(name) == "string" and icon then
-            list[#list + 1] = { icon = icon, label = L["Ability: "] .. name, search = name:lower() }
+        while lookups < LOOKUPS_PER_FRAME and missing < ABILITY_ID_GAP do
+            abilityID = abilityID + 1
+            local name, icon = C_PetJournal.GetPetAbilityInfo(abilityID)
+            if type(name) == "string" and icon then
+                namedIcons[#namedIcons + 1] = { icon = icon, label = L["Ability: "] .. name, search = name:lower() }
+                missing = 0
+            else
+                missing = missing + 1
+            end
+            lookups = lookups + 1
         end
+        if missing < ABILITY_ID_GAP then
+            C_Timer.After(0, Step)
+            return
+        end
+        namedIconsDone = true
+        for picker in pairs(waitingPickers) do
+            if picker:IsVisible() then
+                picker:Refresh()
+            end
+        end
+        wipe(waitingPickers)
     end
-    namedIcons = list
-    return namedIcons
+    Step()
+end
+
+-- The search list so far, and whether it's complete. picker is refreshed once it is.
+local function GetNamedIcons(picker)
+    if not namedIcons then
+        BuildNamedIcons()
+    end
+    if not namedIconsDone then
+        waitingPickers[picker] = true
+    end
+    return namedIcons, namedIconsDone
 end
 
 -- A typed file ID ("132599") or icon file name ("INV_Misc_Bag_08") or path, if the text looks like one.
@@ -120,10 +159,11 @@ local function ParseIconText(text)
     end
 end
 
-local function Search(text)
+-- Returns the icons matching text, and whether the search list was complete (see GetNamedIcons).
+local function Search(text, picker)
     text = strtrim(text)
     if text == "" then
-        return GetAllIcons()
+        return GetAllIcons(), true
     end
 
     local results, seen = {}, {}
@@ -134,13 +174,14 @@ local function Search(text)
     end
 
     local query = text:lower()
-    for _, entry in ipairs(GetNamedIcons()) do
+    local namedIcons, complete = GetNamedIcons(picker)
+    for _, entry in ipairs(namedIcons) do
         if not seen[entry.icon] and entry.search:find(query, 1, true) then
             seen[entry.icon] = true
             results[#results + 1] = entry
         end
     end
-    return results
+    return results, complete
 end
 
 -- Icon button (template: LineupPetBattlesIconButtonTemplate)
@@ -202,11 +243,25 @@ function PickerMixin:ClearSearch()
     self.SearchBox:SetText("")
 end
 
+-- Only while shown; a hidden picker is refreshed when it's shown again.
 function PickerMixin:Refresh()
-    local results = Search(self.SearchBox:GetText())
+    if not self:IsVisible() then
+        self.results = nil
+        return
+    end
+    local results, complete = Search(self.SearchBox:GetText(), self)
     self.results = results
     self.ScrollBox:SetDataProvider(CreateDataProvider(results))
+    self.NoResults:SetText(complete and L["No icons found"] or L["Searching..."])
     self.NoResults:SetShown(#results == 0)
+end
+
+-- Lets go of the icon lists, e.g. when the window holding the picker closes. The pet and ability
+-- search list is kept: it takes a moment to build.
+function PickerMixin:Release()
+    self.results = nil
+    self.ScrollBox:SetDataProvider(CreateDataProvider())
+    allIcons = nil
 end
 
 -- Creates the picker inside parent; onSelect(icon) receives a fileID, a path, or nil for no icon.
@@ -254,9 +309,8 @@ function IconPicker.Create(parent, onSelect)
     picker.NoResults = inset:CreateFontString(nil, "OVERLAY", "GameFontDisable")
     picker.NoResults:SetTextColor(ns.MUTED_COLOR:GetRGB())
     picker.NoResults:SetPoint("TOP", 0, -24)
-    picker.NoResults:SetText(L["No icons found"])
 
-    picker:Refresh()
+    picker:SetScript("OnShow", picker.Refresh)
     return picker
 end
 
